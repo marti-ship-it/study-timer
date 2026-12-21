@@ -1,0 +1,1536 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <!-- Makes the page fit a phone screen instead of zooming out. -->
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <!-- Colours the browser toolbar to match the app (updated by JavaScript). -->
+  <meta name="theme-color" content="#0b0f14">
+
+  <!-- PWA bits: manifest, icons and iPhone home-screen support. -->
+  <link rel="manifest" href="./manifest.webmanifest">
+  <link rel="icon" type="image/svg+xml" href="./icon.svg">
+  <link rel="apple-touch-icon" href="./icon-192.png">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="Study Timer">
+
+  <title>Pomodoro Study Timer</title>
+
+  <style>
+    /* ---------- 1. Colours and sizes ----------
+       These are "variables". Change a value here and it updates everywhere. */
+    :root {
+      color-scheme: dark;
+      --bg: #0b0f14;
+      --card: #151b23;
+      --card-edge: #243040;
+      --text: #eef3f8;
+      --muted: #95a3b3;
+      --track: #26313d;
+      --inset: #101720;
+      --button: #1d2631;
+      --card-shadow: 0 22px 55px rgba(0, 0, 0, 0.35);
+      --sheet-shadow: 0 -18px 50px rgba(0, 0, 0, 0.4);
+
+      /* The accent colour is swapped by JavaScript when the mode changes. */
+      --accent: #ff7a45;
+      --accent-soft: rgba(255, 122, 69, 0.16);
+      --page-glow: rgba(255, 122, 69, 0.10);
+    }
+
+    /* Each mode gets its own set of colours. */
+    body[data-mode="focus"] {
+      --accent: #ff7a45;
+      --accent-soft: rgba(255, 122, 69, 0.16);
+      --page-glow: rgba(255, 122, 69, 0.10);
+    }
+    body[data-mode="short"] {
+      --accent: #39d98a;
+      --accent-soft: rgba(57, 217, 138, 0.16);
+      --page-glow: rgba(57, 217, 138, 0.10);
+    }
+    body[data-mode="long"] {
+      --accent: #5aa9ff;
+      --accent-soft: rgba(90, 169, 255, 0.16);
+      --page-glow: rgba(90, 169, 255, 0.10);
+    }
+
+    /* Light theme: only the surfaces change here. */
+    body[data-theme="light"] {
+      color-scheme: light;
+      --bg: #f4f6f9;
+      --card: #ffffff;
+      --card-edge: #dce3ec;
+      --text: #16202c;
+      --muted: #627083;
+      --track: #e2e8f0;
+      --inset: #f6f8fb;
+      --button: #eef2f7;
+      --card-shadow: 0 18px 45px rgba(30, 45, 70, 0.12);
+      --sheet-shadow: 0 18px 45px rgba(30, 45, 70, 0.18);
+    }
+
+    body[data-theme="light"] .icon-btn:hover { filter: brightness(0.96); }
+
+    /* Slightly deeper accents keep text readable on a light background. */
+    body[data-theme="light"][data-mode="focus"] {
+      --accent: #e2571f;
+      --accent-soft: rgba(226, 87, 31, 0.12);
+      --page-glow: rgba(226, 87, 31, 0.10);
+    }
+    body[data-theme="light"][data-mode="short"] {
+      --accent: #128a4f;
+      --accent-soft: rgba(18, 138, 79, 0.12);
+      --page-glow: rgba(18, 138, 79, 0.10);
+    }
+    body[data-theme="light"][data-mode="long"] {
+      --accent: #1f6fd0;
+      --accent-soft: rgba(31, 111, 208, 0.12);
+      --page-glow: rgba(31, 111, 208, 0.10);
+    }
+
+    /* ---------- 2. Page layout (phone first) ---------- */
+    * { box-sizing: border-box; }
+
+    html, body { min-height: 100%; }
+
+    body {
+      margin: 0;
+      min-height: 100vh;
+      min-height: 100dvh;
+      padding: calc(16px + env(safe-area-inset-top)) 16px calc(20px + env(safe-area-inset-bottom));
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      background:
+        radial-gradient(circle at 50% 0%, var(--page-glow), transparent 60%),
+        var(--bg);
+      color: var(--text);
+      font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+      -webkit-tap-highlight-color: transparent;
+      transition: background-color 0.35s ease;
+    }
+
+    /* The card that holds everything. */
+    .card {
+      width: 100%;
+      max-width: 420px;
+      padding: 22px 18px 24px;
+      border: 1px solid var(--card-edge);
+      border-radius: 26px;
+      background: var(--card);
+      box-shadow: var(--card-shadow);
+      position: relative; /* Anchor for the little toast message. */
+    }
+
+    /* Title and the gear button share one row. */
+    .topbar {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      margin-bottom: 18px;
+    }
+
+    .topbar h1 {
+      flex: 1;
+      margin: 0;
+      font-size: 1.05rem;
+      font-weight: 600;
+      letter-spacing: 0.01em;
+      color: var(--muted);
+    }
+
+    /* Round button used for Settings and Close. */
+    .icon-btn {
+      min-width: 48px;
+      min-height: 48px;
+      border: 1px solid var(--card-edge);
+      border-radius: 14px;
+      background: var(--inset);
+      color: var(--text);
+      font-size: 1.2rem;
+      line-height: 1;
+      cursor: pointer;
+    }
+
+    .icon-btn:hover { filter: brightness(1.2); }
+
+    /* Hides a label but still lets screen readers read it. */
+    .sr-only {
+      position: absolute;
+      width: 1px;
+      height: 1px;
+      overflow: hidden;
+      clip: rect(0 0 0 0);
+      white-space: nowrap;
+    }
+
+    /* ---------- 3. Mode buttons (Focus / Short / Long) ---------- */
+    .modes {
+      display: flex;
+      gap: 8px;
+      margin-bottom: 22px;
+    }
+
+    .mode-btn {
+      flex: 1;
+      min-height: 46px;
+      padding: 8px 4px;
+      border: 1px solid var(--card-edge);
+      border-radius: 14px;
+      background: transparent;
+      color: var(--muted);
+      font: inherit;
+      font-size: 0.8rem;
+      font-weight: 600;
+      cursor: pointer;
+      transition: color 0.2s ease, border-color 0.2s ease, background-color 0.2s ease;
+    }
+
+    .mode-btn[aria-selected="true"] {
+      color: var(--accent);
+      border-color: var(--accent);
+      background: var(--accent-soft);
+    }
+
+    /* ---------- 4. The circular progress ring ---------- */
+    .ring-wrap {
+      position: relative;
+      width: min(70vw, 250px);
+      margin: 0 auto 20px;
+      aspect-ratio: 1;
+    }
+
+    .ring-wrap svg {
+      width: 100%;
+      height: 100%;
+      display: block;
+      /* Start drawing the circle from 12 o'clock. */
+      transform: rotate(-90deg);
+    }
+
+    .ring-track,
+    .ring-progress {
+      fill: none;
+      stroke-width: 12;
+    }
+
+    .ring-track { stroke: var(--track); }
+
+    .ring-progress {
+      stroke: var(--accent);
+      stroke-linecap: round;
+      /* This makes the ring shrink smoothly instead of jumping once a second. */
+      transition: stroke-dashoffset 0.25s linear, stroke 0.35s ease;
+    }
+
+    /* The time sits on top of the ring, in the middle. */
+    .ring-center {
+      position: absolute;
+      inset: 0;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 4px;
+    }
+
+    #time {
+      font-size: clamp(2.7rem, 14vw, 3.9rem);
+      font-weight: 700;
+      line-height: 1;
+      letter-spacing: -0.03em;
+      font-variant-numeric: tabular-nums;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    }
+
+    #modeLabel {
+      font-size: 0.72rem;
+      font-weight: 700;
+      letter-spacing: 0.14em;
+      text-transform: uppercase;
+      color: var(--accent);
+    }
+
+    /* ---------- 5. Buttons and the subject box ---------- */
+    .subject-input {
+      width: 100%;
+      min-height: 48px;
+      margin-bottom: 14px;
+      padding: 12px 14px;
+      border: 1px solid var(--card-edge);
+      border-radius: 14px;
+      background: var(--inset);
+      color: var(--text);
+      font: inherit;
+      font-size: 0.92rem;
+    }
+
+    .subject-input::placeholder { color: var(--muted); }
+    .subject-input:focus {
+      outline: none;
+      border-color: var(--accent);
+      box-shadow: 0 0 0 3px var(--accent-soft);
+    }
+
+    .controls {
+      display: grid;
+      grid-template-columns: 1fr 1.5fr 1fr;
+      gap: 10px;
+    }
+
+    .control-btn {
+      min-height: 52px; /* Big enough for a thumb. */
+      border-radius: 15px;
+      border: 1px solid var(--card-edge);
+      background: var(--button);
+      color: var(--text);
+      font: inherit;
+      font-size: 0.9rem;
+      font-weight: 600;
+      cursor: pointer;
+      transition: transform 0.12s ease, filter 0.2s ease, background-color 0.2s ease;
+    }
+
+    .control-btn:active { transform: scale(0.96); }
+
+    .control-btn.primary {
+      background: var(--accent);
+      border-color: var(--accent);
+      color: #0b0f14;
+    }
+
+    .control-btn:hover { filter: brightness(1.1); }
+
+    /* A visible focus outline helps keyboard users. */
+    button:focus-visible {
+      outline: 3px solid var(--accent);
+      outline-offset: 3px;
+    }
+
+    .hint {
+      margin: 14px 0 0;
+      text-align: center;
+      font-size: 0.74rem;
+      line-height: 1.5;
+      color: var(--muted);
+    }
+
+    /* ---------- 6. Study stats, goal and history ---------- */
+    .study-panel {
+      margin-top: 20px;
+      padding-top: 18px;
+      border-top: 1px solid var(--card-edge);
+    }
+
+    .stats-row {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 10px;
+    }
+
+    .stat {
+      padding: 12px 8px;
+      border: 1px solid var(--card-edge);
+      border-radius: 16px;
+      background: var(--inset);
+      text-align: center;
+    }
+
+    .stat-value {
+      display: block;
+      font-size: 1.6rem;
+      font-weight: 700;
+      line-height: 1.1;
+      color: var(--accent);
+      font-variant-numeric: tabular-nums;
+      transition: color 0.35s ease;
+    }
+
+    .stat-label {
+      display: block;
+      margin-top: 4px;
+      font-size: 0.7rem;
+      color: var(--muted);
+    }
+
+    .goal { margin-top: 16px; }
+
+    .goal-head {
+      display: flex;
+      justify-content: space-between;
+      margin-bottom: 7px;
+      font-size: 0.78rem;
+      color: var(--muted);
+    }
+
+    .goal-track {
+      height: 10px;
+      border-radius: 99px;
+      background: var(--track);
+      overflow: hidden;
+    }
+
+    .goal-fill {
+      width: 0;
+      height: 100%;
+      border-radius: 99px;
+      background: var(--accent);
+      transition: width 0.4s ease, background-color 0.35s ease;
+    }
+
+    .history { margin-top: 20px; }
+    .history h2 {
+      margin: 0 0 9px;
+      font-size: 0.8rem;
+      font-weight: 600;
+      color: var(--muted);
+    }
+
+    .history-list {
+      list-style: none;
+      margin: 0;
+      padding: 0;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      max-height: 156px; /* Scrolls if you do lots of sessions. */
+      overflow-y: auto;
+    }
+
+    .history-list li {
+      display: flex;
+      justify-content: space-between;
+      gap: 10px;
+      padding: 9px 11px;
+      border-radius: 11px;
+      background: var(--inset);
+      font-size: 0.82rem;
+    }
+
+    .history-list .subject {
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
+    .history-list time {
+      flex: none;
+      color: var(--muted);
+      font-variant-numeric: tabular-nums;
+    }
+
+    .history-list .empty {
+      padding: 4px 0;
+      color: var(--muted);
+      background: transparent;
+    }
+
+    /* ---------- 7. Settings sheet ----------
+       On a phone it slides up from the bottom. On a laptop it sits in the middle. */
+    .sheet-backdrop {
+      position: fixed;
+      inset: 0;
+      z-index: 20;
+      background: rgba(0, 0, 0, 0.62);
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity 0.25s ease;
+    }
+
+    .sheet-backdrop.open { opacity: 1; pointer-events: auto; }
+
+    .settings-sheet {
+      position: fixed;
+      z-index: 21;
+      left: 0;
+      right: 0;
+      bottom: 0;
+      max-height: 86vh;
+      overflow-y: auto;
+      padding: 20px 20px calc(22px + env(safe-area-inset-bottom));
+      border: 1px solid var(--card-edge);
+      border-bottom: none;
+      border-radius: 24px 24px 0 0;
+      background: var(--card);
+      box-shadow: var(--sheet-shadow);
+      transform: translateY(105%);
+      visibility: hidden;
+      transition: transform 0.3s ease, visibility 0.3s;
+    }
+
+    .settings-sheet.open {
+      transform: translateY(0);
+      visibility: visible;
+    }
+
+    .sheet-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      margin-bottom: 10px;
+    }
+
+    .sheet-head h2 { margin: 0; font-size: 1.15rem; }
+
+    .field {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      min-height: 54px;
+      padding: 7px 0;
+      border-bottom: 1px solid var(--card-edge);
+      font-size: 0.9rem;
+    }
+
+    .field input[type="number"] {
+      width: 80px;
+      min-height: 44px;
+      padding: 8px;
+      border: 1px solid var(--card-edge);
+      border-radius: 12px;
+      background: var(--inset);
+      color: var(--text);
+      font: inherit;
+      text-align: center;
+    }
+
+    /* A checkbox drawn like an on/off switch. */
+    .toggle {
+      position: relative;
+      flex: none;
+      width: 52px;
+      height: 30px;
+    }
+
+    .toggle input {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      margin: 0;
+      opacity: 0;
+      cursor: pointer;
+      z-index: 1;
+    }
+
+    .track {
+      display: block;
+      width: 100%;
+      height: 100%;
+      border-radius: 99px;
+      background: var(--track);
+      transition: background-color 0.2s ease;
+    }
+
+    .track::after {
+      content: "";
+      position: absolute;
+      top: 3px;
+      left: 3px;
+      width: 24px;
+      height: 24px;
+      border-radius: 50%;
+      background: #fff;
+      transition: transform 0.2s ease;
+    }
+
+    .toggle input:checked + .track { background: var(--accent); }
+    .toggle input:checked + .track::after { transform: translateX(22px); }
+    .toggle input:focus-visible + .track { outline: 3px solid var(--accent); outline-offset: 3px; }
+
+    /* Volume slider and its percentage label. */
+    .volume-wrap {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+
+    .volume-wrap input[type="range"] {
+      width: 130px;
+      min-height: 44px;
+      accent-color: var(--accent);
+    }
+
+    #volumeValue {
+      min-width: 38px;
+      text-align: right;
+      font-size: 0.8rem;
+      color: var(--muted);
+      font-variant-numeric: tabular-nums;
+    }
+
+    .sheet-note {
+      margin: 16px 0 0;
+      font-size: 0.74rem;
+      line-height: 1.5;
+      color: var(--muted);
+    }
+
+    /* ---------- 7b. Small animations ----------
+       These are deliberately gentle so they never get in your way. */
+    @keyframes cardIn {
+      from { opacity: 0; transform: translateY(12px); }
+      to { opacity: 1; transform: none; }
+    }
+    .card { animation: cardIn 0.45s ease-out both; }
+
+    /* A quick pop when the mode changes. */
+    @keyframes modePop {
+      from { transform: scale(0.94); opacity: 0.45; }
+      to { transform: scale(1); opacity: 1; }
+    }
+    .mode-pop { animation: modePop 0.35s ease-out; }
+
+    /* A slightly bigger glow when a session finishes. */
+    @keyframes completePop {
+      0% { transform: scale(1); filter: brightness(1); }
+      35% { transform: scale(1.05); filter: brightness(1.3); }
+      100% { transform: scale(1); filter: brightness(1); }
+    }
+    .complete-pop { animation: completePop 0.8s ease-out; }
+
+    /* A short message that fades in and out. */
+    .toast {
+      position: fixed;
+      z-index: 30;
+      left: 50%;
+      bottom: calc(24px + env(safe-area-inset-bottom));
+      transform: translate(-50%, 10px);
+      padding: 10px 18px;
+      border-radius: 99px;
+      background: var(--accent);
+      color: #0b0f14;
+      box-shadow: 0 10px 30px rgba(0, 0, 0, 0.25);
+      font-size: 0.82rem;
+      font-weight: 700;
+      white-space: nowrap;
+      opacity: 0;
+      pointer-events: none;
+    }
+
+    @keyframes toastLife {
+      0% { opacity: 0; transform: translate(-50%, 10px); }
+      12% { opacity: 1; transform: translate(-50%, 0); }
+      78% { opacity: 1; transform: translate(-50%, 0); }
+      100% { opacity: 0; transform: translate(-50%, -8px); }
+    }
+    .toast.show { animation: toastLife 2.4s ease forwards; }
+
+    /* Respect the phone setting that asks for less motion. */
+    @media (prefers-reduced-motion: reduce) {
+      *, *::before, *::after {
+        animation-duration: 0.01ms !important;
+        animation-iteration-count: 1 !important;
+        transition-duration: 0.01ms !important;
+      }
+    }
+
+    /* ---------- 8. Bigger screens ----------
+       The phone layout stays the same, we just give it a little more room. */
+    @media (min-width: 700px) {
+      .card { max-width: 470px; padding: 28px 26px 30px; }
+      .ring-wrap { width: 300px; }
+      #time { font-size: 4.4rem; }
+      .mode-btn { font-size: 0.9rem; min-height: 50px; }
+      .control-btn { min-height: 56px; font-size: 1rem; }
+      .stat-value { font-size: 1.9rem; }
+
+      /* On laptops the sheet becomes a floating panel in the middle. */
+      .settings-sheet {
+        left: 50%;
+        right: auto;
+        bottom: auto;
+        top: 50%;
+        width: min(420px, calc(100vw - 32px));
+        border: 1px solid var(--card-edge);
+        border-radius: 24px;
+        transform: translate(-50%, -46%) scale(0.97);
+      }
+      .settings-sheet.open { transform: translate(-50%, -50%) scale(1); }
+    }
+  </style>
+</head>
+
+<body data-mode="focus" data-theme="dark">
+  <main class="card">
+    <div class="topbar">
+      <h1>Pomodoro Study Timer</h1>
+      <button class="icon-btn" id="themeBtn" aria-label="Switch to light theme" title="Light / dark theme">☀</button>
+      <button class="icon-btn" id="settingsBtn" aria-label="Open settings" title="Settings">⚙</button>
+    </div>
+
+    <!-- The three modes. Only one is selected at a time. -->
+    <div class="modes" role="tablist" aria-label="Timer mode">
+      <button class="mode-btn" data-mode="focus" role="tab" aria-selected="true">Focus</button>
+      <button class="mode-btn" data-mode="short" role="tab" aria-selected="false">Short Break</button>
+      <button class="mode-btn" data-mode="long" role="tab" aria-selected="false">Long Break</button>
+    </div>
+
+    <!-- The SVG ring: the grey circle is the track, the coloured one empties. -->
+    <div class="ring-wrap">
+      <svg viewBox="0 0 220 220" aria-hidden="true">
+        <circle class="ring-track" cx="110" cy="110" r="96"></circle>
+        <circle class="ring-progress" id="progressRing" cx="110" cy="110" r="96"></circle>
+      </svg>
+      <div class="ring-center">
+        <div id="time">25:00</div>
+        <div id="modeLabel">Focus</div>
+      </div>
+    </div>
+
+    <!-- What you are studying. This text is saved with each finished session. -->
+    <label class="sr-only" for="subjectInput">What are you studying this session?</label>
+    <input class="subject-input" id="subjectInput" type="text" maxlength="80"
+           placeholder="Studying: e.g. Networking notes" autocomplete="off">
+
+    <!-- Main controls. -->
+    <div class="controls">
+      <button class="control-btn" id="resetBtn">Reset</button>
+      <button class="control-btn primary" id="startBtn">Start</button>
+      <button class="control-btn" id="skipBtn">Skip</button>
+    </div>
+
+    <p class="hint"><span id="cycleHint">A long break comes after every 4 focus sessions.</span><br>Shortcuts: Space = start/pause, R = reset, S = skip.</p>
+
+    <!-- Everything below is saved so it survives a refresh. -->
+    <section class="study-panel" aria-label="Study progress">
+      <div class="stats-row">
+        <div class="stat">
+          <span class="stat-value" id="todayCount">0</span>
+          <span class="stat-label">Sessions today</span>
+        </div>
+        <div class="stat">
+          <span class="stat-value" id="streakCount">0</span>
+          <span class="stat-label">Day streak</span>
+        </div>
+      </div>
+
+      <div class="goal">
+        <div class="goal-head">
+          <span>Daily goal</span>
+          <span id="goalText">0 of 4 sessions</span>
+        </div>
+        <div class="goal-track"><div class="goal-fill" id="goalFill"></div></div>
+      </div>
+
+      <div class="history">
+        <h2>Today's sessions</h2>
+        <ul class="history-list" id="historyList"></ul>
+      </div>
+    </section>
+  </main>
+
+  <!-- Short "session complete" message that fades in and out. -->
+  <div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+  <!-- Dark area behind the settings sheet. Clicking it closes the sheet. -->
+  <div class="sheet-backdrop" id="settingsBackdrop"></div>
+
+  <!-- The settings sheet itself. It stays in the page and slides in/out. -->
+  <section class="settings-sheet" id="settingsSheet" role="dialog" aria-modal="true"
+           aria-labelledby="settingsTitle" aria-hidden="true">
+    <div class="sheet-head">
+      <h2 id="settingsTitle">Settings</h2>
+      <button class="icon-btn" id="closeSettingsBtn" aria-label="Close settings">✕</button>
+    </div>
+
+    <label class="field">
+      <span>Focus length (minutes)</span>
+      <input type="number" id="setFocus" min="1" max="180" inputmode="numeric">
+    </label>
+    <label class="field">
+      <span>Short break (minutes)</span>
+      <input type="number" id="setShort" min="1" max="60" inputmode="numeric">
+    </label>
+    <label class="field">
+      <span>Long break (minutes)</span>
+      <input type="number" id="setLong" min="1" max="90" inputmode="numeric">
+    </label>
+    <label class="field">
+      <span>Sessions before long break</span>
+      <input type="number" id="setCycle" min="1" max="12" inputmode="numeric">
+    </label>
+    <label class="field">
+      <span>Daily goal (sessions)</span>
+      <input type="number" id="setGoal" min="1" max="12" inputmode="numeric">
+    </label>
+    <label class="field">
+      <span>Sound when a session ends</span>
+      <span class="toggle">
+        <input type="checkbox" id="setSound">
+        <span class="track"></span>
+      </span>
+    </label>
+    <label class="field">
+      <span>Auto-start next session</span>
+      <span class="toggle">
+        <input type="checkbox" id="setAutoStart">
+        <span class="track"></span>
+      </span>
+    </label>
+    <label class="field">
+      <span>Browser notifications</span>
+      <span class="toggle">
+        <input type="checkbox" id="setNotifications">
+        <span class="track"></span>
+      </span>
+    </label>
+    <label class="field">
+      <span>Ambient sound (brown noise)</span>
+      <span class="toggle">
+        <input type="checkbox" id="setAmbient">
+        <span class="track"></span>
+      </span>
+    </label>
+    <label class="field">
+      <span>Ambient volume</span>
+      <span class="volume-wrap">
+        <input type="range" id="setAmbientVolume" min="0" max="100" step="5"
+               aria-label="Ambient sound volume">
+        <span id="volumeValue">30%</span>
+      </span>
+    </label>
+
+    <p class="sheet-note" id="notificationNote"></p>
+    <p class="sheet-note">Changes save automatically. Length changes apply to the next session, or straight away if the timer is not running. Browsers only allow sound after your first tap.</p>
+  </section>
+
+  <script>
+    /* ---------- 8. Default settings ----------
+       These are the starting values. You can change them in the Settings sheet. */
+    const DEFAULT_SETTINGS = {
+      focus: 25,
+      short: 5,
+      long: 15,
+      sessionsBeforeLongBreak: 4,
+      dailyGoal: 4,
+      sound: true,
+      notifications: false,
+      autoStart: false,
+      ambient: false,
+      ambientVolume: 30,
+      theme: "dark"
+    };
+
+    const LABELS = {
+      focus: "Focus",
+      short: "Short Break",
+      long: "Long Break"
+    };
+
+    const STORAGE_KEY = "pomodoroStudyTimer.v1";
+
+    /* ---------- 9. Find the page elements we need ---------- */
+    const body = document.body;
+    const timeEl = document.getElementById("time");
+    const modeLabelEl = document.getElementById("modeLabel");
+    const ring = document.getElementById("progressRing");
+    const startBtn = document.getElementById("startBtn");
+    const resetBtn = document.getElementById("resetBtn");
+    const skipBtn = document.getElementById("skipBtn");
+    const modeBtns = document.querySelectorAll(".mode-btn");
+    const subjectInput = document.getElementById("subjectInput");
+    const todayCountEl = document.getElementById("todayCount");
+    const streakCountEl = document.getElementById("streakCount");
+    const goalTextEl = document.getElementById("goalText");
+    const goalFillEl = document.getElementById("goalFill");
+    const historyListEl = document.getElementById("historyList");
+    const cycleHintEl = document.getElementById("cycleHint");
+    const themeBtn = document.getElementById("themeBtn");
+    const toastEl = document.getElementById("toast");
+    const ringWrapEl = document.querySelector(".ring-wrap");
+    const themeColorEl = document.querySelector('meta[name="theme-color"]');
+    const settingsBtn = document.getElementById("settingsBtn");
+    const settingsSheet = document.getElementById("settingsSheet");
+    const settingsBackdrop = document.getElementById("settingsBackdrop");
+    const closeSettingsBtn = document.getElementById("closeSettingsBtn");
+    const setFocus = document.getElementById("setFocus");
+    const setShort = document.getElementById("setShort");
+    const setLong = document.getElementById("setLong");
+    const setCycle = document.getElementById("setCycle");
+    const setGoal = document.getElementById("setGoal");
+    const setSound = document.getElementById("setSound");
+    const setAutoStart = document.getElementById("setAutoStart");
+    const setNotifications = document.getElementById("setNotifications");
+    const setAmbient = document.getElementById("setAmbient");
+    const setAmbientVolume = document.getElementById("setAmbientVolume");
+    const volumeValueEl = document.getElementById("volumeValue");
+    const notificationNoteEl = document.getElementById("notificationNote");
+
+    /* The ring's full length, used to work out how much to hide. */
+    const ringLength = 2 * Math.PI * ring.r.baseVal.value;
+    ring.style.strokeDasharray = ringLength;
+
+    /* ---------- 10. Saved data ----------
+       localStorage is the browser's little storage cupboard. Everything here
+       is written to it whenever something changes. */
+    function loadData() {
+      const fresh = {
+        settings: Object.assign({}, DEFAULT_SETTINGS),
+        history: {},          // e.g. { "2026-12-21": [ { subject, finishedAt } ] }
+        cycleFocusCount: 0,   // Focus sessions finished since the last long break.
+        subject: "",
+        notificationAsked: false // So we only ask for permission once.
+      };
+
+      try {
+        const saved = JSON.parse(localStorage.getItem(STORAGE_KEY) || "null");
+        if (!saved || typeof saved !== "object") return fresh;
+        return {
+          settings: Object.assign(fresh.settings, saved.settings || {}),
+          history: (saved.history && typeof saved.history === "object") ? saved.history : {},
+          cycleFocusCount: Number(saved.cycleFocusCount) || 0,
+          subject: typeof saved.subject === "string" ? saved.subject : "",
+          notificationAsked: Boolean(saved.notificationAsked)
+        };
+      } catch (error) {
+        // Private browsing can block storage. The timer still works without it.
+        return fresh;
+      }
+    }
+
+    function saveData() {
+      try {
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(data));
+      } catch (error) {
+        // Ignore storage errors so the app never crashes.
+      }
+    }
+
+    const data = loadData();
+
+    /* ---------- 11. Timer state ----------
+       "endAt" is a real clock time (from Date.now()), not a tick count.
+       That is why the timer stays correct in a background tab. */
+    let mode = "focus";
+    let totalMs = durationFor(mode);
+    let remainingMs = totalMs;
+    let endAt = 0;
+    let running = false;
+
+    /* ---------- 12. Small helpers ---------- */
+    function durationFor(whichMode) {
+      return (Number(data.settings[whichMode]) || 1) * 60 * 1000;
+    }
+
+    function formatTime(seconds) {
+      const whole = Math.max(0, Math.ceil(seconds));
+      const minutes = Math.floor(whole / 60);
+      const secs = whole % 60;
+      return String(minutes).padStart(2, "0") + ":" + String(secs).padStart(2, "0");
+    }
+
+    // A date key like "2026-12-21", using your local time (not UTC).
+    function dateKey(date) {
+      return date.getFullYear() + "-" +
+        String(date.getMonth() + 1).padStart(2, "0") + "-" +
+        String(date.getDate()).padStart(2, "0");
+    }
+
+    function sessionsOn(dayKey) {
+      const list = data.history[dayKey];
+      return Array.isArray(list) ? list : [];
+    }
+
+    function todaySessions() {
+      return sessionsOn(dateKey(new Date()));
+    }
+
+    /* How much time is left right now, in milliseconds. */
+    function getRemaining() {
+      return running ? Math.max(0, endAt - Date.now()) : remainingMs;
+    }
+
+    /* ---------- 13. Study numbers ----------
+       Streak = days in a row with at least one finished focus session. */
+    function currentStreak() {
+      const day = new Date();
+
+      // If today is not finished yet, start counting from yesterday.
+      if (todaySessions().length === 0) day.setDate(day.getDate() - 1);
+
+      let streak = 0;
+      while (sessionsOn(dateKey(day)).length > 0 && streak < 3650) {
+        streak += 1;
+        day.setDate(day.getDate() - 1);
+      }
+      return streak;
+    }
+
+    function renderStudy() {
+      const count = todaySessions().length;
+      const goal = Math.max(1, Number(data.settings.dailyGoal) || 4);
+
+      todayCountEl.textContent = count;
+      streakCountEl.textContent = currentStreak();
+      goalTextEl.textContent = count + " of " + goal + " sessions";
+      goalFillEl.style.width = Math.min(100, (count / goal) * 100) + "%";
+
+      const cycle = Math.max(1, Number(data.settings.sessionsBeforeLongBreak) || 4);
+      cycleHintEl.textContent = "A long break comes after every " + cycle + " focus sessions.";
+
+      // Rebuild the list so it always matches what is saved.
+      historyListEl.textContent = "";
+      if (count === 0) {
+        const empty = document.createElement("li");
+        empty.className = "empty";
+        empty.textContent = "No sessions finished yet today.";
+        historyListEl.appendChild(empty);
+        return;
+      }
+
+      // Newest session first.
+      todaySessions().slice().reverse().forEach(function (session) {
+        const item = document.createElement("li");
+
+        const subject = document.createElement("span");
+        subject.className = "subject";
+        subject.textContent = session.subject || "Untitled session";
+
+        const time = document.createElement("time");
+        const finishedAt = new Date(session.finishedAt);
+        // Only show a time if the saved date is a real one.
+        time.textContent = isNaN(finishedAt.getTime()) ? "" : finishedAt.toLocaleTimeString([], {
+          hour: "numeric",
+          minute: "2-digit"
+        });
+
+        item.appendChild(subject);
+        item.appendChild(time);
+        historyListEl.appendChild(item);
+      });
+    }
+
+    /* ---------- 14. Draw everything on screen ---------- */
+    function updateDisplay() {
+      const left = getRemaining();
+      const clock = formatTime(left / 1000);
+
+      timeEl.textContent = clock;
+      modeLabelEl.textContent = LABELS[mode];
+      body.dataset.mode = mode;
+
+      // Hide more of the ring as time runs out.
+      const fraction = totalMs === 0 ? 0 : left / totalMs;
+      ring.style.strokeDashoffset = ringLength * (1 - fraction);
+
+      // Update the browser tab title so you can read it from other tabs.
+      document.title = clock + " - " + LABELS[mode];
+
+      startBtn.textContent = running ? "Pause" : "Start";
+
+      modeBtns.forEach(function (btn) {
+        btn.setAttribute("aria-selected", String(btn.dataset.mode === mode));
+      });
+    }
+
+    /* ---------- 15. Start, pause, reset and skip ---------- */
+    function start() {
+      if (running) return;
+
+      // Starting is a tap, so it is a good moment to wake up audio and ask
+      // about notifications (browsers only allow this after a user action).
+      ensureAudio();
+      syncAmbient();
+      maybeAskForNotifications();
+
+      // Save the moment the session will finish, then let the clock do the work.
+      endAt = Date.now() + remainingMs;
+      running = true;
+      updateDisplay();
+    }
+
+    function pause() {
+      if (!running) return;
+      remainingMs = getRemaining(); // Freeze whatever was left.
+      running = false;
+      updateDisplay();
+    }
+
+    function toggleStart() {
+      running ? pause() : start();
+    }
+
+    function reset() {
+      running = false;
+      remainingMs = totalMs;
+      updateDisplay();
+    }
+
+    function nextModeAfterBreak() {
+      return "focus";
+    }
+
+    function skip() {
+      let next;
+      if (mode === "focus") {
+        // Skipping does not count as finishing, but we still preview the
+        // break you would have earned.
+        const cycle = Math.max(1, Number(data.settings.sessionsBeforeLongBreak) || 4);
+        const wouldBeLast = (data.cycleFocusCount + 1) % cycle === 0;
+        next = wouldBeLast ? "long" : "short";
+      } else {
+        next = nextModeAfterBreak();
+      }
+      switchMode(next);
+    }
+
+    /* Change modes and fill the timer back up. */
+    function switchMode(newMode, skipPop) {
+      mode = newMode;
+      totalMs = durationFor(mode);
+      remainingMs = totalMs;
+      endAt = 0;
+      running = false;
+      updateDisplay();
+
+      // A finished session gets its own animation instead of this one.
+      if (!skipPop) replayAnimation(ringWrapEl, "mode-pop");
+    }
+
+    /* Called when the clock reaches zero. */
+    function sessionFinished() {
+      running = false;
+
+      // Alert you before switching to the next mode.
+      playChime();
+      sendNotification();
+      showToast(LABELS[mode] + " complete");
+      replayAnimation(ringWrapEl, "complete-pop");
+
+      if (mode === "focus") {
+        const dayKey = dateKey(new Date());
+        if (!Array.isArray(data.history[dayKey])) data.history[dayKey] = [];
+        data.history[dayKey].push({
+          subject: subjectInput.value.trim() || "Untitled session",
+          finishedAt: Date.now()
+        });
+
+        data.cycleFocusCount += 1;
+        saveData();
+        renderStudy();
+
+        const cycle = Math.max(1, Number(data.settings.sessionsBeforeLongBreak) || 4);
+        const earnedLongBreak = data.cycleFocusCount % cycle === 0;
+        switchMode(earnedLongBreak ? "long" : "short", true);
+      } else {
+        switchMode(nextModeAfterBreak(), true);
+      }
+
+      // If you turned on auto-start, the next session begins immediately.
+      if (data.settings.autoStart) start();
+    }
+
+    /* ---------- 16. The clock loop ----------
+       This only redraws the screen. It never counts ticks to measure time. */
+    setInterval(function () {
+      if (!running) return;
+      const left = getRemaining();
+      remainingMs = left;
+
+      if (left <= 0) {
+        sessionFinished();
+      } else {
+        updateDisplay();
+      }
+    }, 200);
+
+    // Redraw straight away when you come back to the tab.
+    document.addEventListener("visibilitychange", function () {
+      if (!document.hidden) {
+        updateDisplay();
+        renderStudy(); // In case the day changed while you were away.
+      }
+    });
+
+    // Also check once a minute for a new day (e.g. the app stayed open overnight).
+    setInterval(renderStudy, 60 * 1000);
+
+    /* ---------- 17. Button clicks and typing ---------- */
+    startBtn.addEventListener("click", toggleStart);
+    resetBtn.addEventListener("click", reset);
+    skipBtn.addEventListener("click", skip);
+
+    modeBtns.forEach(function (btn) {
+      btn.addEventListener("click", function () {
+        switchMode(btn.dataset.mode);
+      });
+    });
+
+    subjectInput.value = data.subject;
+    subjectInput.addEventListener("input", function () {
+      data.subject = subjectInput.value;
+      saveData();
+    });
+
+    /* ---------- 18. Sound and notifications ----------
+       Web Audio makes all the sound here, so there are no audio files to load. */
+    let audioCtx = null;
+    let ambientSource = null;
+    let ambientGain = null;
+
+    // Browsers need a tap or key press before they allow sound.
+    function ensureAudio() {
+      try {
+        const AudioContextClass = window.AudioContext || window.webkitAudioContext;
+        if (!AudioContextClass) return null;
+        if (!audioCtx) audioCtx = new AudioContextClass();
+        if (audioCtx.state === "suspended") audioCtx.resume();
+        return audioCtx;
+      } catch (error) {
+        return null; // Sound is optional; never break the timer.
+      }
+    }
+
+    // A short, soft three-note bell for the end of a session.
+    function playChime() {
+      if (!data.settings.sound) return;
+      const ctx = ensureAudio();
+      if (!ctx) return;
+
+      const notes = [523.25, 659.25, 783.99]; // C, E, G - gentle and pleasant.
+      const now = ctx.currentTime;
+
+      notes.forEach(function (frequency, index) {
+        const start = now + index * 0.18;
+        const oscillator = ctx.createOscillator();
+        const volume = ctx.createGain();
+
+        oscillator.type = "sine";
+        oscillator.frequency.value = frequency;
+
+        // Fade in quickly, then fade out so it never clicks or blares.
+        volume.gain.setValueAtTime(0.0001, start);
+        volume.gain.linearRampToValueAtTime(0.16, start + 0.03);
+        volume.gain.exponentialRampToValueAtTime(0.0001, start + 1.1);
+
+        oscillator.connect(volume);
+        volume.connect(ctx.destination);
+        oscillator.start(start);
+        oscillator.stop(start + 1.2);
+      });
+    }
+
+    // Make a few seconds of brown noise, then loop it for the ambient sound.
+    function makeBrownNoise(ctx) {
+      const buffer = ctx.createBuffer(1, ctx.sampleRate * 4, ctx.sampleRate);
+      const samples = buffer.getChannelData(0);
+      let previous = 0;
+
+      for (let i = 0; i < samples.length; i++) {
+        const white = Math.random() * 2 - 1;
+        previous = (previous + 0.02 * white) / 1.02;
+        samples[i] = previous * 3.5;
+      }
+      return buffer;
+    }
+
+    function setAmbientLevel() {
+      if (!ambientGain || !audioCtx) return;
+      const level = clampNumber(setAmbientVolume.value, 0, 100, 30) / 100;
+      // Keep it gentle even at 100%.
+      ambientGain.gain.setTargetAtTime(level * 0.35, audioCtx.currentTime, 0.08);
+    }
+
+    function startAmbient() {
+      const ctx = ensureAudio();
+      if (!ctx || ambientSource) return;
+
+      const source = ctx.createBufferSource();
+      source.buffer = makeBrownNoise(ctx);
+      source.loop = true;
+
+      const filter = ctx.createBiquadFilter();
+      filter.type = "lowpass";
+      filter.frequency.value = 1100; // Soft, rain-like rather than hissy.
+
+      const gain = ctx.createGain();
+      gain.gain.value = 0;
+
+      source.connect(filter);
+      filter.connect(gain);
+      gain.connect(ctx.destination);
+      source.start();
+
+      ambientSource = source;
+      ambientGain = gain;
+      setAmbientLevel();
+    }
+
+    function stopAmbient() {
+      if (!ambientSource) return;
+      try { ambientSource.stop(); } catch (error) { /* Already stopped. */ }
+      ambientSource.disconnect();
+      ambientSource = null;
+      ambientGain = null;
+    }
+
+    // Turn the ambient sound on or off to match the saved setting.
+    function syncAmbient() {
+      if (data.settings.ambient) startAmbient();
+      else stopAmbient();
+      setAmbientLevel();
+    }
+
+    // Browsers allow audio only after the first tap or key press.
+    document.addEventListener("pointerdown", function () {
+      if (data.settings.ambient) startAmbient();
+    }, { once: true });
+
+    function updateNotificationNote() {
+      if (typeof Notification === "undefined") {
+        notificationNoteEl.textContent = "This browser does not support notifications.";
+      } else if (Notification.permission === "denied") {
+        notificationNoteEl.textContent = "Notifications are blocked. Change this site's permission in your browser settings.";
+      } else if (data.settings.notifications && Notification.permission === "granted") {
+        notificationNoteEl.textContent = "Notifications are on.";
+      } else {
+        notificationNoteEl.textContent = "";
+      }
+    }
+
+    // Ask for permission once, the first time you start a timer.
+    function maybeAskForNotifications() {
+      if (data.notificationAsked || typeof Notification === "undefined") return;
+      data.notificationAsked = true;
+
+      if (Notification.permission !== "default") {
+        data.settings.notifications = Notification.permission === "granted";
+        saveData();
+        fillSettingsForm();
+        return;
+      }
+
+      Notification.requestPermission().then(function (permission) {
+        data.settings.notifications = permission === "granted";
+        saveData();
+        fillSettingsForm();
+      }).catch(function () {
+        // If the prompt fails, just leave notifications off.
+      });
+    }
+
+    // The notification toggle asks straight away, so it is a user gesture.
+    function askNotificationPermission() {
+      if (typeof Notification === "undefined") {
+        updateNotificationNote();
+        return;
+      }
+      if (Notification.permission === "granted") {
+        data.settings.notifications = true;
+        data.notificationAsked = true;
+        saveData();
+        fillSettingsForm();
+        return;
+      }
+      if (Notification.permission === "denied") {
+        data.settings.notifications = false;
+        data.notificationAsked = true;
+        saveData();
+        fillSettingsForm();
+        return;
+      }
+      data.notificationAsked = true;
+      Notification.requestPermission().then(function (permission) {
+        data.settings.notifications = permission === "granted";
+        saveData();
+        fillSettingsForm();
+      }).catch(function () {
+        data.settings.notifications = false;
+        saveData();
+        fillSettingsForm();
+      });
+    }
+
+    function sendNotification() {
+      if (!data.settings.notifications) return;
+      if (typeof Notification === "undefined" || Notification.permission !== "granted") return;
+
+      const title = LABELS[mode] + " complete";
+      const message = mode === "focus"
+        ? "Nice work! Time for a break."
+        : "Break is over. Ready for another focus session?";
+
+      try {
+        const note = new Notification(title, { body: message, tag: "pomodoro-session-end" });
+        setTimeout(function () { note.close(); }, 8000);
+      } catch (error) {
+        // Some browsers block notifications; the chime still plays.
+      }
+    }
+
+    /* ---------- 19. Settings panel ---------- */
+    function openSettings() {
+      fillSettingsForm(); // Show the saved values.
+      settingsSheet.classList.add("open");
+      settingsBackdrop.classList.add("open");
+      settingsSheet.setAttribute("aria-hidden", "false");
+      closeSettingsBtn.focus(); // Avoid popping up the phone keyboard.
+    }
+
+    function closeSettings() {
+      settingsSheet.classList.remove("open");
+      settingsBackdrop.classList.remove("open");
+      settingsSheet.setAttribute("aria-hidden", "true");
+      settingsBtn.focus();
+    }
+
+    // Copy the saved settings into the form fields.
+    function fillSettingsForm() {
+      setFocus.value = data.settings.focus;
+      setShort.value = data.settings.short;
+      setLong.value = data.settings.long;
+      setCycle.value = data.settings.sessionsBeforeLongBreak;
+      setGoal.value = data.settings.dailyGoal;
+      setSound.checked = Boolean(data.settings.sound);
+      setAutoStart.checked = Boolean(data.settings.autoStart);
+      setAmbient.checked = Boolean(data.settings.ambient);
+      setAmbientVolume.value = data.settings.ambientVolume;
+      volumeValueEl.textContent = data.settings.ambientVolume + "%";
+
+      // Only show notifications as on if the browser really allows them.
+      setNotifications.checked = Boolean(data.settings.notifications) &&
+        typeof Notification !== "undefined" && Notification.permission === "granted";
+      updateNotificationNote();
+    }
+
+    // Stop silly numbers like 0 or 999 from being saved.
+    function clampNumber(value, min, max, fallback) {
+      const number = Number(value);
+      if (!isFinite(number)) return fallback;
+      return Math.min(max, Math.max(min, Math.round(number)));
+    }
+
+    // Read the form, save it, and apply it straight away where possible.
+    function applySettings() {
+      data.settings.focus = clampNumber(setFocus.value, 1, 180, DEFAULT_SETTINGS.focus);
+      data.settings.short = clampNumber(setShort.value, 1, 60, DEFAULT_SETTINGS.short);
+      data.settings.long = clampNumber(setLong.value, 1, 90, DEFAULT_SETTINGS.long);
+      data.settings.sessionsBeforeLongBreak =
+        clampNumber(setCycle.value, 1, 12, DEFAULT_SETTINGS.sessionsBeforeLongBreak);
+      data.settings.dailyGoal = clampNumber(setGoal.value, 1, 12, DEFAULT_SETTINGS.dailyGoal);
+      data.settings.sound = setSound.checked;
+      data.settings.autoStart = setAutoStart.checked;
+      data.settings.ambient = setAmbient.checked;
+      data.settings.ambientVolume = clampNumber(setAmbientVolume.value, 0, 100, 30);
+
+      // If the timer is stopped, match the current time to the new length.
+      // A running session is left alone so its ring stays correct.
+      if (!running) {
+        totalMs = durationFor(mode);
+        remainingMs = totalMs;
+      }
+
+      saveData();
+      fillSettingsForm();
+      renderStudy();
+      updateDisplay();
+      syncAmbient();
+    }
+
+    settingsBtn.addEventListener("click", openSettings);
+    closeSettingsBtn.addEventListener("click", closeSettings);
+    settingsBackdrop.addEventListener("click", closeSettings);
+
+    // "change" fires when a number is finished or a switch is tapped.
+    [
+      setFocus, setShort, setLong, setCycle, setGoal, setSound, setAutoStart, setAmbient
+    ].forEach(function (field) {
+      field.addEventListener("change", applySettings);
+    });
+
+    // Volume changes straight away while you drag the slider.
+    setAmbientVolume.addEventListener("input", applySettings);
+
+    // Notifications need the browser's permission before we can use them.
+    setNotifications.addEventListener("change", function () {
+      if (setNotifications.checked) {
+        askNotificationPermission();
+      } else {
+        data.settings.notifications = false;
+        saveData();
+        fillSettingsForm();
+      }
+    });
+
+    /* ---------- 20. Keyboard shortcuts (desktop) ---------- */
+    document.addEventListener("keydown", function (event) {
+      // Escape closes settings.
+      if (event.key === "Escape" && settingsSheet.classList.contains("open")) {
+        closeSettings();
+        return;
+      }
+      // While settings are open, let the form handle the keys.
+      if (settingsSheet.classList.contains("open")) return;
+
+      // Don't steal the space bar from a focused button or text box.
+      if (event.target && event.target.closest &&
+          event.target.closest("button, input, textarea")) return;
+
+      if (event.code === "Space") {
+        event.preventDefault();
+        toggleStart();
+      } else if (event.key.toLowerCase() === "r") {
+        reset();
+      } else if (event.key.toLowerCase() === "s") {
+        skip();
+      }
+    });
+
+    /* ---------- 22. Theme and animations ---------- */
+    function applyTheme() {
+      const light = data.settings.theme === "light";
+      body.dataset.theme = light ? "light" : "dark";
+      themeBtn.textContent = light ? "🌙" : "☀";
+
+      const label = light ? "Switch to dark theme" : "Switch to light theme";
+      themeBtn.setAttribute("aria-label", label);
+      themeBtn.title = label;
+
+      // The browser toolbar colour follows the theme.
+      themeColorEl.setAttribute("content", light ? "#f4f6f9" : "#0b0f14");
+    }
+
+    themeBtn.addEventListener("click", function () {
+      data.settings.theme = data.settings.theme === "light" ? "dark" : "light";
+      saveData();
+      applyTheme();
+    });
+
+    // Restart an animation, even if it has just played.
+    function replayAnimation(element, className) {
+      element.classList.remove(className);
+      void element.offsetWidth; // Forces the browser to reset the animation.
+      element.classList.add(className);
+      element.addEventListener("animationend", function () {
+        element.classList.remove(className);
+      }, { once: true });
+    }
+
+    function showToast(message) {
+      toastEl.textContent = message;
+      replayAnimation(toastEl, "show");
+    }
+
+    /* ---------- 23. First paint ---------- */
+    applyTheme();
+    fillSettingsForm();
+    updateDisplay();
+    renderStudy();
+
+    /* ---------- 24. Offline support (service worker) ----------
+       This lets you add the app to your home screen and open it offline.
+       It needs a web address (like http://localhost), not file://. */
+    if ("serviceWorker" in navigator) {
+      window.addEventListener("load", function () {
+        navigator.serviceWorker.register("./sw.js").catch(function () {
+          // If registration fails, the timer still works as a normal webpage.
+        });
+      });
+    }
+  </script>
+</body>
+</html>
